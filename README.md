@@ -5,6 +5,8 @@ You can say it is similar to, but simpler than [navi](https://github.com/denisid
 
 It aims to solve the "fuck i forgot the command to \_" or "this is so long to type every time" problems, just write it on a file.
 
+<img width="1023" height="560" alt="image" src="https://github.com/user-attachments/assets/16dbbec4-86b9-4dce-b3e2-576117ed81fa" />
+
 ## installation
 
 It's just a binary, download and add to `$PATH`
