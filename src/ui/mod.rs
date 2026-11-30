@@ -294,7 +294,7 @@ fn render_main_list(
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_else(|| cmd.file_path.to_string_lossy().to_string());
 
-            let left_len = name_str.chars().count() - 2;
+            let left_len = name_str.chars().count();
             let right_len = path_str.chars().count();
 
             let spaces_needed = inner_width.saturating_sub(left_len + right_len);
@@ -316,8 +316,8 @@ fn render_main_list(
         .collect();
 
     let list = List::new(items)
-        .block(Block::default().borders(Borders::TOP).title(format!(
-            "Commands {}",
+        .block(Block::default().borders(Borders::ALL).title(format!(
+            " Commands {}",
             if current_filter.len() != 0 {
                 format!("/{}/", current_filter)
             } else {
@@ -347,7 +347,7 @@ fn render_main_list(
     );
 
     let help_widget =
-        Paragraph::new(help_str).block(Block::default().borders(Borders::TOP).title("Help "));
+        Paragraph::new(help_str).block(Block::default().borders(Borders::ALL).title(" Help "));
     f.render_widget(help_widget, chunks[2]);
 }
 
