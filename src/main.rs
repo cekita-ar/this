@@ -20,6 +20,7 @@ struct Args {
     name: Option<String>,
 }
 
+#[derive(Clone)]
 struct Command {
     name: String,
     command: String,

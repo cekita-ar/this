@@ -14,7 +14,7 @@ use crossterm::{
 use ratatui::{
     Frame, Terminal,
     backend::CrosstermBackend,
-    layout::{Constraint, Direction, Layout, Rect},
+    layout::{Constraint, Flex, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph},
@@ -34,6 +34,17 @@ enum AppState {
         text_input: String,
         option_state: ListState,
     },
+    Filtering {
+        filter: String,
+    },
+}
+impl AppState {
+    fn help_str(&self) -> &str {
+        match self {
+            AppState::Filtering { filter: _ } => "Esc: discart | Enter: set",
+            _ => "↑/k: Up  |  ↓/j: Down  |  Enter: Select  |  q/Esc: Quit",
+        }
+    }
 }
 
 pub fn run(commands: &[Command]) -> io::Result<Option<String>> {
@@ -42,6 +53,8 @@ pub fn run(commands: &[Command]) -> io::Result<Option<String>> {
     execute!(stdout, EnterAlternateScreen)?;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
+    let mut filtered_commands: Vec<Command> = commands.to_vec();
+    let mut current_filter = String::new();
 
     let mut state = ListState::default();
     state.select(Some(0));
@@ -50,7 +63,13 @@ pub fn run(commands: &[Command]) -> io::Result<Option<String>> {
 
     let result = loop {
         terminal.draw(|f| {
-            render_main_list(f, commands, &mut state);
+            render_main_list(
+                f,
+                &filtered_commands,
+                &current_filter,
+                app_state.help_str(),
+                &mut state,
+            );
 
             if let AppState::Prompting {
                 placeholders,
@@ -70,6 +89,10 @@ pub fn run(commands: &[Command]) -> io::Result<Option<String>> {
                     placeholders.len(),
                 );
             }
+
+            if let AppState::Filtering { filter: new_filter } = &mut app_state {
+                render_filter_modal(f, new_filter)
+            }
         })?;
 
         if let Event::Key(key) = event::read()? {
@@ -83,7 +106,7 @@ pub fn run(commands: &[Command]) -> io::Result<Option<String>> {
                     KeyCode::Down | KeyCode::Char('j') => {
                         let next = match state.selected() {
                             Some(i) => {
-                                if i >= commands.len() - 1 {
+                                if i >= filtered_commands.len() - 1 {
                                     0
                                 } else {
                                     i + 1
@@ -97,7 +120,7 @@ pub fn run(commands: &[Command]) -> io::Result<Option<String>> {
                         let prev = match state.selected() {
                             Some(i) => {
                                 if i == 0 {
-                                    commands.len() - 1
+                                    filtered_commands.len() - 1
                                 } else {
                                     i - 1
                                 }
@@ -106,9 +129,14 @@ pub fn run(commands: &[Command]) -> io::Result<Option<String>> {
                         };
                         state.select(Some(prev));
                     }
+                    KeyCode::Char('f') => {
+                        app_state = AppState::Filtering {
+                            filter: String::new(),
+                        }
+                    }
                     KeyCode::Enter => {
                         if let Some(selected_idx) = state.selected() {
-                            let cmd = &commands[selected_idx];
+                            let cmd = &filtered_commands[selected_idx];
                             let placeholders = extract_placeholders(&cmd.command);
 
                             if placeholders.is_empty() {
@@ -209,6 +237,24 @@ pub fn run(commands: &[Command]) -> io::Result<Option<String>> {
                         _ => {}
                     }
                 }
+                AppState::Filtering { filter } => {
+                    match key.code {
+                        KeyCode::Backspace => _ = filter.pop(),
+                        KeyCode::Char(ch) => filter.push(ch),
+                        KeyCode::Enter => {
+                            filtered_commands = commands
+                                .iter()
+                                .filter(|c| c.name.contains(&filter.to_string()))
+                                .cloned()
+                                .collect();
+
+                            current_filter = filter.to_string();
+                            app_state = AppState::Browsing;
+                        }
+                        KeyCode::Esc => app_state = AppState::Browsing,
+                        _ => {}
+                    };
+                }
             }
         }
     };
@@ -220,9 +266,19 @@ pub fn run(commands: &[Command]) -> io::Result<Option<String>> {
     result
 }
 
-fn render_main_list(f: &mut Frame, commands: &[Command], state: &mut ListState) {
+fn render_main_list(
+    f: &mut Frame,
+    commands: &[Command],
+    current_filter: &str,
+    help_str: &str,
+    state: &mut ListState,
+) {
     let chunks = Layout::default()
-        .constraints([Constraint::Min(0), Constraint::Length(3)])
+        .constraints([
+            Constraint::Min(0),
+            Constraint::Length(1),
+            Constraint::Length(3),
+        ])
         .split(f.area());
 
     let inner_width = chunks[0].width.saturating_sub(4) as usize;
@@ -231,7 +287,6 @@ fn render_main_list(f: &mut Frame, commands: &[Command], state: &mut ListState) 
         .iter()
         .map(|cmd| {
             let name_str = format!("{:<16}", cmd.name);
-            let cmd_str = &cmd.command;
 
             let path_str = cmd
                 .file_path
@@ -239,7 +294,7 @@ fn render_main_list(f: &mut Frame, commands: &[Command], state: &mut ListState) 
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_else(|| cmd.file_path.to_string_lossy().to_string());
 
-            let left_len = name_str.chars().count() + 3 + cmd_str.chars().count();
+            let left_len = name_str.chars().count() - 2;
             let right_len = path_str.chars().count();
 
             let spaces_needed = inner_width.saturating_sub(left_len + right_len);
@@ -252,8 +307,6 @@ fn render_main_list(f: &mut Frame, commands: &[Command], state: &mut ListState) 
                         .fg(Color::Cyan)
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::raw(" │ "),
-                Span::styled(cmd_str, Style::default().fg(Color::Yellow)),
                 Span::raw(spacing),
                 Span::styled(path_str, Style::default().fg(Color::DarkGray)),
             ]);
@@ -263,19 +316,39 @@ fn render_main_list(f: &mut Frame, commands: &[Command], state: &mut ListState) 
         .collect();
 
     let list = List::new(items)
-        .block(Block::default().borders(Borders::ALL).title(" Commands "))
+        .block(Block::default().borders(Borders::TOP).title(format!(
+            "Commands {}",
+            if current_filter.len() != 0 {
+                format!("/{}/", current_filter)
+            } else {
+                String::new()
+            }
+        )))
         .highlight_style(
             Style::default()
                 .bg(Color::Rgb(40, 40, 40))
                 .add_modifier(Modifier::BOLD),
         )
-        .highlight_symbol("> ");
+        .highlight_symbol("> ")
+        .highlight_spacing(ratatui::widgets::HighlightSpacing::Always);
 
     f.render_stateful_widget(list, chunks[0], state);
 
-    let help_text = Paragraph::new("↑/k: Up  |  ↓/j: Down  |  Enter: Select  |  q/Esc: Quit")
-        .block(Block::default().borders(Borders::ALL).title(" Help "));
-    f.render_widget(help_text, chunks[1]);
+    let cmd_str: &str = match state.selected() {
+        Some(index) => &commands[index].command,
+        None => "",
+    };
+
+    f.render_widget(
+        Paragraph::new(cmd_str)
+            .style(Style::default().fg(Color::Yellow))
+            .block(Block::default().borders(Borders::NONE)),
+        chunks[1],
+    );
+
+    let help_widget =
+        Paragraph::new(help_str).block(Block::default().borders(Borders::TOP).title("Help "));
+    f.render_widget(help_widget, chunks[2]);
 }
 
 fn render_prompt_modal(
@@ -286,7 +359,11 @@ fn render_prompt_modal(
     step: usize,
     total_steps: usize,
 ) {
-    let area = centered_rect(60, 35, f.area());
+    let area = centered_rect(
+        Constraint::Percentage(60),
+        Constraint::Percentage(35),
+        f.area(),
+    );
     f.render_widget(Clear, area);
 
     let req_label = if p.required {
@@ -352,22 +429,31 @@ fn render_prompt_modal(
     f.render_stateful_widget(list, inner_area, option_state);
 }
 
-fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
-    let popup_layout = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Percentage((100 - percent_y) / 2),
-            Constraint::Percentage(percent_y),
-            Constraint::Percentage((100 - percent_y) / 2),
-        ])
-        .split(r);
+fn render_filter_modal(f: &mut Frame, new_filter: &mut String) {
+    let area = centered_rect(Constraint::Length(60), Constraint::Length(3), f.area());
+    f.render_widget(Clear, area);
 
-    Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Percentage((100 - percent_x) / 2),
-            Constraint::Percentage(percent_x),
-            Constraint::Percentage((100 - percent_x) / 2),
-        ])
-        .split(popup_layout[1])[1]
+    let title = Line::from(vec![Span::styled(
+        format!("filter"),
+        Style::default().fg(Color::White),
+    )]);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(title)
+        .style(Style::default().bg(Color::Rgb(20, 20, 20)));
+
+    f.render_widget(block.clone(), area);
+
+    let inner_area = block.inner(area);
+
+    let text_input = Paragraph::new(new_filter.to_string());
+
+    f.render_widget(text_input, inner_area);
+}
+
+fn centered_rect(x: Constraint, y: Constraint, r: Rect) -> Rect {
+    let [area] = Layout::vertical([y]).flex(Flex::Center).areas(r);
+    let [area] = Layout::horizontal([x]).flex(Flex::Center).areas(area);
+    area
 }
